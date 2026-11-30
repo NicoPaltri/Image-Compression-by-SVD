@@ -1,0 +1,5 @@
+Per ogni sezione, lasciamo il titolo della milestone e il codice;
+
+intro + M1 - M2 -> Nico
+M3 - M4 -> Giulia
+M5 - M6 + conclusione -> Marina
