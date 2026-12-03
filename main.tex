@@ -1,0 +1,360 @@
+\documentclass[11pt]{article}
+
+% ---------- Page and fonts ----------
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[default]{sourcesans}      % clear sans-serif text font
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+\pagestyle{empty}                      % no page numbers
+
+% ---------- Colours (one accent only) ----------
+\usepackage[table]{xcolor}
+\definecolor{accent}{HTML}{1F4E79}     % dark blue
+\definecolor{headbg}{HTML}{E8EEF5}     % very light blue for table headers
+\definecolor{bodytext}{HTML}{222222}
+\color{bodytext}
+
+% ---------- Headings ----------
+\usepackage{titlesec}
+\titleformat{\section}
+  {\color{accent}\Large\bfseries}{}{0pt}{}[{\color{accent}\titlerule[0.8pt]}]
+\titlespacing*{\section}{0pt}{1.2em}{0.8em}
+\titleformat{\paragraph}[runin]
+  {\color{accent}\bfseries}{}{0pt}{}
+\titlespacing*{\paragraph}{0pt}{1.0em}{0.6em}
+
+% ---------- Tables, figures, captions ----------
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}                      % keep tables and figures where they are written
+\usepackage[font=small,labelfont={bf,color=accent},labelsep=period]{caption}
+\setlength{\arrayrulewidth}{0.6pt}
+\renewcommand{\arraystretch}{1.15}
+
+\newcommand{\hl}[1]{\textbf{\textcolor{accent}{#1}}}  % highlighted table values
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+
+\begin{document}
+
+\section{M3 --- Storage complexity and break-even point}
+\label{sec:m3}
+
+\paragraph{Storage model.}
+A grayscale image $A\in\mathbb{R}^{m\times n}$ requires $mn$ stored entries.
+Its rank-$k$ approximation $A_k=U_k\Sigma_kV_k^T$ can be stored through its factors:
+$U_k$ ($mk$ entries), the $k$ singular values, and $V_k^T$ ($kn$ entries).
+$\Sigma_k$ is a $k\times k$ diagonal matrix, so only its $k$ diagonal entries
+$\sigma_1,\dots,\sigma_k$ need to be stored, not $k^2$ entries. Hence
+\begin{equation}
+  N_{\text{orig}} = mn, \qquad N_{\text{comp}}(k) = k(m+n+1).
+  \label{eq:storage}
+\end{equation}
+We measure storage through the fraction $f(k)=N_{\text{comp}}/N_{\text{orig}}$,
+the compression ratio $CR(k)=1/f(k)$ and the saving $S(k)=100\,\bigl(1-f(k)\bigr)\%$.
+Compression is useful only when $CR>1$.
+We count only the raw numerical data. The three integers $m,n,k$ needed for
+reconstruction are negligible, and we do not compare with image file formats such as
+PNG or JPEG, which use headers and their own compression.
+
+\paragraph{Break-even point.}
+Compression saves storage if and only if
+\begin{equation}
+  k(m+n+1) < mn \iff k < k^* = \frac{mn}{m+n+1}.
+  \label{eq:breakeven}
+\end{equation}
+Since $k$ is an integer, the largest rank that still saves storage is
+$k_{\max}=\lceil k^*\rceil-1$. The inequality is strict: at equality nothing is saved.
+For a square $n\times n$ image, $k^*=n^2/(2n+1)<n/2$. Even in the most favourable model,
+a truncated SVD saves storage only up to about half of the maximum rank.
+
+\paragraph{Two storage models.}
+We measure storage in two ways.
+In the \textbf{\textcolor{accent}{entry-count model}} we only count
+how many numbers are stored, as if every number had the same size. This is the model behind the
+break-even condition in Eq.~\eqref{eq:breakeven}, which compares $mn$ stored values with
+$k(m+n+1)$ stored values without considering how many bytes each value occupies.
+In the \textbf{\textcolor{accent}{byte model}} we also account for the data types: the original
+pixels are \texttt{uint8} integers in $[0,255]$ (1 byte each), while the SVD factors are
+\texttt{float64} real numbers (8 bytes each). Each stored factor entry therefore costs
+eight times as much as a pixel, and the condition becomes
+\begin{equation}
+  8k(m+n+1) < mn \iff k < \frac{mn}{8(m+n+1)} \approx \frac{n}{16}
+  \quad \text{(square case)}.
+  \label{eq:breakeven_bytes}
+\end{equation}
+The threshold is eight times smaller than in the entry-count model.
+In the byte model the storage fraction is therefore $8f(k)$, and the compression ratio
+is $1/(8f(k))$.
+
+\emph{Example.} For Camera ($512\times512$) at $k=50$, the factors contain
+$50\cdot(512+512+1)=51{,}250$ numbers, against $262{,}144$ pixels.
+In the entry-count model this is a five-fold reduction
+($CR=262{,}144/51{,}250\approx5.12$).
+In bytes, however, the factors occupy $51{,}250\cdot 8 = 410{,}000$ bytes
+($\approx400$\,KiB), while the original image occupies only $262{,}144$ bytes
+($256$\,KiB): the compressed representation is larger than the image
+($CR=262{,}144/410{,}000\approx0.64$).
+
+We report both models: the first is the comparison requested by the assignment, the
+second is the realistic one for 8-bit images.
+
+\paragraph{Results.}
+The break-even ranks of the three images are reported in Table~\ref{tab:breakeven}.
+
+\begin{table}[H]
+  \centering
+  \caption{Break-even ranks in the entry-count and byte models.}
+  \label{tab:breakeven}
+  \begin{tabular}{llrrrr}
+    \toprule
+    \rowcolor{headbg}
+    & & \multicolumn{2}{c}{Entries} & \multicolumn{2}{c}{Bytes} \\
+    \cmidrule(lr){3-4} \cmidrule(lr){5-6}
+    \rowcolor{headbg}
+    Image & Size & $k^*$ & $k_{\max}$ & $k^*$ & $k_{\max}$ \\
+    \midrule
+    Camera       & $512\times512$ & 255.75 & 255 & 31.97 & 31 \\
+    Brick        & $512\times512$ & 255.75 & 255 & 31.97 & 31 \\
+    Checkerboard & $200\times200$ &  99.75 &  99 & 12.47 & 12 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The break-even depends only on the matrix dimensions, not on the image content:
+Camera and Brick have identical thresholds. The content determines the quality
+obtainable at a given rank, which is studied in Section~\ref{sec:m4}.
+In the byte model only 31 of 512 possible ranks ($\approx6\%$) save storage for the
+$512\times512$ images, and 12 of 200 for the Checkerboard. At these ranks the saving is
+marginal: about $3\%$ for Camera and Brick ($CR=1.031$) and about $4\%$ for the
+Checkerboard ($CR=1.039$).
+
+The compression ratios at the ranks used in M2 (Table~\ref{tab:cr}) show how quickly the
+two models diverge.
+
+\begin{table}[H]
+  \centering
+  \caption{Compression ratio $CR(k)$ at selected ranks.}
+  \label{tab:cr}
+  \begin{tabular}{rrrrr}
+    \toprule
+    \rowcolor{headbg}
+    & \multicolumn{2}{c}{$512\times512$} & \multicolumn{2}{c}{$200\times200$} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+    \rowcolor{headbg}
+    $k$ & Entries & Bytes & Entries & Bytes \\
+    \midrule
+     1 & 255.75 & 31.97 & 99.75 & 12.47 \\
+     5 &  51.15 &  6.39 & 19.95 &  2.49 \\
+    20 &  12.79 &  1.60 &  4.99 &  0.62 \\
+    50 &   5.12 &  0.64 &  2.00 &  0.25 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Figure~\ref{fig:m3_storage} shows $f(k)$ for all ranks. The fraction grows
+linearly in $k$ and crosses the break-even line $f=1$ at $k^*$; in the byte model the
+slope is eight times steeper.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{m3_storage_break_even.png}
+  \caption{Storage of the rank-$k$ factors relative to the original image.
+  Left: same data type for original and factors (entry count).
+  Right: \texttt{uint8} original vs.\ \texttt{float64} factors (bytes).
+  The shaded region ($f<1$) is where compression saves storage; circles mark the
+  break-even rank $k^*$. Camera and Brick have the same size, so their lines coincide.}
+  \label{fig:m3_storage}
+\end{figure}
+
+\paragraph{Verification.}
+The formulas were checked in three ways.
+First, we confirmed that $k_{\max}$ is exactly the boundary: compression still saves
+storage at $k_{\max}$ and no longer does at $k_{\max}+1$, i.e.\ $f(k_{\max})<1$ and
+$f(k_{\max}+1)\ge1$ in both models (for Camera in bytes, $f(31)\approx0.970$ and
+$f(32)\approx1.001$).
+Second, since $k^*$ is never an integer for our images, we tested a small synthetic case
+with $k^*=2$ exactly, and checked that $k_{\max}=1$: equal storage is not a saving.
+Third, we stored independent copies of the truncated factors and measured their actual
+memory: for every tested rank it matched $8k(m+n+1)$ bytes, and the reconstruction from
+these copies coincided with $A_k$.
+
+\paragraph{Discussion.}
+Truncated SVD is useful as a compression scheme only at low ranks: with \texttt{float64}
+factors and an 8-bit original, only 31 of 512 ranks save storage for Camera and Brick.
+Whether these ranks give an acceptable image is studied in Section~\ref{sec:m4}.
+Storing the factors with fewer bytes per number would raise this limit: with
+\texttt{float32} (4 bytes) the threshold doubles to $mn/(4(m+n+1))$, i.e.\ $k_{\max}=63$
+for Camera. The price is a rounding (quantization) error in the factors, which adds to the
+truncation error.
+
+\section{M4 --- Quantitative reconstruction quality}
+\label{sec:m4}
+
+\paragraph{Metrics.}
+For every tested rank $k$ we reconstruct $A_k$ and compute the residual $R_k=A-A_k$.
+All metrics are evaluated on the normalized image ($A\in[0,1]^{m\times n}$) and on the
+\emph{unclipped} reconstruction: $A_k$ may contain a few values slightly outside $[0,1]$,
+which we do not cut back to the valid range (as a display would do). In this way the
+metrics measure the algebraic approximation itself, which is the quantity described by
+the Eckart--Young--Mirsky theorem below.
+We use four measures:
+\begin{itemize}
+  \item \textbf{relative Frobenius error} $e_F(k)=\|A-A_k\|_F/\|A\|_F$, the overall
+        error over all pixels;
+  \item \textbf{spectral error} $e_2(k)=\|A-A_k\|_2$, the largest error along a single
+        direction, also reported in relative form $e_2(k)/\|A\|_2$ to compare images of
+        different size;
+  \item \textbf{PSNR} $=10\log_{10}\bigl(1/\mathrm{MSE}\bigr)$ in dB, with
+        $\mathrm{MSE}=\|R_k\|_F^2/(mn)$ and peak value 1; higher is better;
+  \item \textbf{SSIM} (structural similarity), which compares local brightness, contrast
+        and structure in $7\times7$ windows; it equals 1 for identical images.
+\end{itemize}
+PSNR and $e_F$ are not independent: since
+$\mathrm{PSNR}=-20\log_{10}e_F(k)-10\log_{10}\bigl(\|A\|_F^2/(mn)\bigr)$, for a fixed
+image one is a monotone function of the other. SSIM is the only measure that looks at
+local structure rather than at squared pixel differences.
+
+\paragraph{Verification of the Eckart--Young--Mirsky theorem.}
+The Eckart--Young--Mirsky theorem states that, among all matrices of rank at most $k$,
+the truncated SVD $A_k$ is the closest one to $A$, both in the spectral and in the
+Frobenius norm. In other words, no other rank-$k$ approximation can have a smaller error
+in these two norms. The theorem also gives the optimal errors explicitly in terms of the
+discarded singular values: for $0\le k<r$,
+\begin{equation}
+  \|A-A_k\|_2=\sigma_{k+1}, \qquad
+  \|A-A_k\|_F=\Bigl(\sum_{i=k+1}^{r}\sigma_i^2\Bigr)^{1/2},
+  \label{eq:eym}
+\end{equation}
+and both vanish at $k=r$. The errors measured in this section are therefore the best
+achievable at each rank, and they are fully determined by the singular values of the
+image.
+
+We verified this numerically. We computed the norms directly from the residual $R_k$ and
+compared them with the singular values, for 23 ranks of Camera and Brick and 18 of the
+Checkerboard (from $k=0$ to $k=r$, including the break-even ranks of
+Section~\ref{sec:m3}). The largest discrepancy was $1.5\times10^{-12}$ for the spectral
+norm and $2\times10^{-14}$ for the relative Frobenius error, i.e.\ at the level of
+floating-point roundoff. The measured errors therefore coincide with the theoretical ones, up to rounding errors.
+
+\paragraph{Quality as a function of rank.}
+Figure~\ref{fig:m4_rank} shows the measures against $k$ (the spectral error in both
+absolute and relative form), and Table~\ref{tab:m4} reports them at representative ranks. Points where the reconstruction
+is exact up to roundoff (relative Frobenius error below $10^{-12}$) are omitted from the
+error and PSNR plots.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{m4_quality_vs_rank.png}
+  \caption{Reconstruction quality as a function of the rank $k$. Error axes are
+  logarithmic.}
+  \label{fig:m4_rank}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Quality at selected ranks ($k=31$ and $k=255$ are the largest ranks that save
+  storage in the byte and entry-count models). Highlighted values are discussed in the text.}
+  \label{tab:m4}
+  \begin{tabular}{rrrrrrrrr}
+    \toprule
+    \rowcolor{headbg}
+    & \multicolumn{4}{c}{Camera} & \multicolumn{4}{c}{Brick} \\
+    \cmidrule(lr){2-5} \cmidrule(lr){6-9}
+    \rowcolor{headbg}
+    $k$ & $e_F$ & $e_2/\|A\|_2$ & PSNR & SSIM & $e_F$ & $e_2/\|A\|_2$ & PSNR & SSIM \\
+    \midrule
+      1 & 0.360 & 0.240  & 13.6 & 0.46 & 0.211 & 0.075  & 20.5 & 0.58 \\
+      5 & 0.172 & 0.061  & 20.0 & 0.55 & 0.167 & 0.050  & 22.5 & 0.61 \\
+     20 & 0.101 & 0.023  & 24.6 & 0.65 & 0.087 & 0.025  & 28.2 & 0.81 \\
+     31 & 0.082 & 0.015  & \hl{26.5} & \hl{0.70} & 0.057 & 0.016  & \hl{31.8} & \hl{0.89} \\
+     50 & \hl{0.064} & \hl{0.011}  & 28.6 & 0.78 & 0.031 & 0.007  & 37.0 & 0.95 \\
+    255 & 0.011 & 0.0016 & \hl{44.1} & \hl{0.98} & 0.004 & 0.0005 & \hl{55.0} & \hl{1.00} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+All errors decrease monotonically with $k$, as guaranteed by Eq.~\eqref{eq:eym}, but at
+very different speeds for the three images.
+\begin{itemize}
+  \item \textbf{Checkerboard} is almost exactly a low-rank matrix
+        (Table~\ref{tab:m4_check}). With $k=1$ the reconstruction is just a uniform
+        gray ($e_F=0.69$), because the first singular value only captures the average
+        brightness. With $k=2$ the image is already almost perfect
+        ($e_F=2.3\times10^{-3}$, PSNR $=56$\,dB, SSIM $=1.00$), and from $k=3$ the error
+        is only rounding error.
+  \item \textbf{Camera} and \textbf{Brick} need many more singular values and improve
+        gradually. Having the same size, at equal $k$ they also have the same storage
+        cost. For every $k\ge1$, Brick has a smaller Frobenius error and a higher PSNR and
+        SSIM than Camera. Its pixels are all similar shades of gray, so the first singular
+        value, which captures the average brightness, already contains about $95\%$ of the
+        image energy ($87\%$ for Camera), and the following singular values decrease
+        faster. The relative spectral errors $\sigma_{k+1}/\sigma_1$, however, are very
+        similar for intermediate ranks ($5\le k\le31$ in Table~\ref{tab:m4}): the spectral
+        norm only sees the first discarded singular value, not the whole tail.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{Checkerboard: quality at the first ranks. At $k=3$ the error is at rounding
+  level, so PSNR is not meaningful.}
+  \label{tab:m4_check}
+  \begin{tabular}{rrrr}
+    \toprule
+    \rowcolor{headbg}
+    $k$ & $e_F$ & PSNR (dB) & SSIM \\
+    \midrule
+    1 & \hl{0.691}              & 6.4       & 0.21 \\
+    2 & \hl{$2.3\times10^{-3}$} & \hl{56.1} & \hl{1.00} \\
+    3 & $<10^{-12}$             & ---       & 1.00 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+For Camera and Brick the relative spectral error is also consistently smaller than the
+relative Frobenius error (e.g.\ $0.011$ versus $0.064$ for Camera at $k=50$), so a small
+spectral error does not guarantee a small overall error when the spectrum decays slowly.
+SSIM is not even monotone: for the Checkerboard it decreases from $0.25$ at $k=0$ to
+$0.21$ at $k=1$, although both norms improve.
+
+\paragraph{Error versus compression.}
+Figure~\ref{fig:m4_cr} plots the same measures against the compression ratio of the byte
+model (Section~\ref{sec:m3}); the shaded area ($CR<1$) is where the factors take more
+space than the original image. In the entry-count model the curves are identical but
+shifted by a factor 8 in $CR$. Using $CR$ instead of $k$ also allows a fair comparison
+between images of different size.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{m4_quality_vs_cr_bytes.png}
+  \caption{Reconstruction quality as a function of the compression ratio
+  (\texttt{uint8} original vs.\ \texttt{float64} factors). The dotted line is the
+  break-even $CR=1$.}
+  \label{fig:m4_cr}
+\end{figure}
+
+In the byte model, the largest rank that still saves storage is $k=31$
+(Table~\ref{tab:m4}). There Camera reaches only $26.5$\,dB (SSIM $0.70$) and Brick
+$31.8$\,dB (SSIM $0.89$); only the Checkerboard is already exact at its limit $k=12$.
+In the entry-count model the limit is $k=255$, where Camera and Brick are almost
+identical to the originals ($44$--$55$\,dB, SSIM $\ge0.98$). Hence, with
+\texttt{float64} factors, a good image quality requires ranks at which compression no
+longer saves storage.
+
+\paragraph{Discussion.}
+M4 leads to three conclusions.
+First, the error of a rank-$k$ approximation is completely predictable: by the
+Eckart--Young--Mirsky theorem it depends only on the discarded singular values, and PSNR
+is just the Frobenius error on a different scale.
+Second, how fast the quality improves depends on the image content: a low-rank pattern
+like the Checkerboard is almost perfect with two singular values and exact with three, while natural images such as
+Camera need far more than the storage budget allows.
+Third, these global measures do not tell the whole story. They average the error over the
+entire image, and even SSIM saturates quickly (both images have SSIM $\ge0.98$ at
+$k=255$, although their PSNR differs by 11\,dB). A good global score can still
+hide visible local defects.
+
+\end{document}
