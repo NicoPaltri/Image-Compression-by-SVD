@@ -1,0 +1,238 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage[margin=2cm]{geometry}
+
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\linespread{0.97}
+
+\begin{document}
+
+% =====================================================================
+% SECTION 5: M5 - ALGORITHM COMPARISON AND SCALABILITY
+% =====================================================================
+\section{M5 --- Algorithm comparison and scalability}
+
+\subsection{Factorization algorithms and verification}
+In M2--M4, each rank-$k$ approximation was computed using the full economy-size SVD (\texttt{np.linalg.svd}) and keeping only the first $k$ singular triplets. While exact, computing all $r = \min(m,n)$ triplets costs $\mathcal{O}(mn\min(m,n))$ operations, which becomes slow for large images~\cite{trefethen1997, golub2013}. To reduce this cost, we compare three methods that produce the same rank-$k$ approximation $A_k = U_k \Sigma_k V_k^T$:
+
+\begin{itemize}
+    \item \textbf{Full SVD (baseline):} Computes all $r$ singular triplets and discards those after index $k$. It is slow on large matrices, but it guarantees the smallest possible approximation error according to the Eckart--Young--Mirsky theorem~\cite{golub2013}.
+    \item \textbf{Iterative Truncated SVD (ARPACK):} Implemented via \texttt{scipy.sparse.linalg.svds}, this iterative Krylov method searches directly for the $k$ largest singular triplets without computing the rest of the spectrum~\cite{scipy_svds}. Its speed depends on how well separated the singular values are; we fix the starting vector and stopping tolerance (\texttt{tol=1e-10}) so results are reproducible.
+    \item \textbf{Randomized SVD (custom implementation):} Instead of factorizing the full $m \times n$ image directly, we first compress it into a small subspace and compute an exact SVD only on that reduced matrix~\cite{halko2011, martinsson2020}. Given an oversampling parameter $p \ge 0$ (forming a sketch of width $\ell = \min(k+p, m, n)$) and $q \ge 0$ power-iteration steps:
+    \begin{enumerate}
+        \item \emph{Random projection:} We multiply $A$ by a Gaussian random matrix $\Omega \in \mathbb{R}^{n \times \ell}$ to obtain $Y = A\Omega$, and orthonormalize its columns via an economy QR factorization $Y = QR$.
+        \item \emph{Power iterations:} To prevent small singular values from distorting $Q$, we apply $q$ refinement steps ($Z = \operatorname{qr}(A^T Q)$, $Q = \operatorname{qr}(AZ)$), so that $Q$ captures the main singular directions~\cite{martinsson2020}.
+        \item \emph{Small deterministic SVD:} We project $A$ onto this basis ($B = Q^T A \in \mathbb{R}^{\ell \times n}$), compute the exact economy SVD of the small matrix $B = \widehat{U}\Sigma V^T$, and recover the left singular vectors via $U_k = Q\widehat{U}_{:,1:k}$ (keeping the first $k$ columns).
+    \end{enumerate}
+    In total, this algorithm reads the matrix $A$ only $2q+2$ times (once for $A\Omega$, twice per power iteration, and once for $Q^T A$) and costs $\mathcal{O}((q+1)mn\ell)$ operations when $\ell \ll \min(m,n)$~\cite{martinsson2020}.
+\end{itemize}
+
+Once $(U_k, \Sigma_k, V_k^T)$ are found, all three algorithms reconstruct $A_k = U_k \Sigma_k V_k^T$ in the same way, at cost $\mathcal{O}(mnk)$.
+
+\paragraph{Verification.} Before measuring runtimes, we tested our Randomized SVD on three small matrices with known solutions: (i) the $3\times 2$ analytical matrix from M2, (ii) a $12\times 8$ matrix with chosen singular values $[10, 7, 4, 2, 1, 0.5, 0.2, 0.1]$, and (iii) an exact rank-$3$ matrix. In every test, we checked four properties: (1) output dimensions match $U_k \in \mathbb{R}^{m\times k}$, $s_k \in \mathbb{R}^{k}$, and $V_k^T \in \mathbb{R}^{k\times n}$; (2) singular values are sorted from largest to smallest; (3) the singular vectors are orthonormal ($\|U_k^T U_k - I_k\|_2 \le 10^{-10}$ and $\|V_k^T V_k - I_k\|_2 \le 10^{-10}$); and (4) setting $p = \min(m,n)$ matches Full SVD within $10^{-10}$, while a narrow sketch ($p=1, q=0$) gives a Frobenius error strictly above the Eckart--Young--Mirsky lower bound $\sqrt{\sum_{i>k}\sigma_i^2}$.
+
+\subsection{Fair scaling benchmark}
+\paragraph{Experimental setup.} To test how runtime scales with image size, the three test images were resized to square $N \times N$ grids ($N \in \{128, 256, 512, 1024\}$) using bilinear interpolation with antialiasing. Because resizing changes the singular values and adding pixels does not create real new details, this test specifically measures how matrix dimension affects computation time.
+
+To make the comparison fair, all runs used \texttt{float64} arrays on a single CPU thread (\texttt{threadpoolctl}), avoiding multi-threading fluctuations. After one warm-up run, we measured factorization and reconstruction times separately as the median over three repetitions for $k \in \{10, 30\}$ at every resolution, plus $k=60$ at $N=512$. All 81 runs finished without errors.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Scaling benchmark for \emph{Camera} at $k=30$ across resolutions (single BLAS thread). Ratios compare Frobenius error against Full SVD.}
+\label{tab:m5_scaling}
+\begin{tabular}{rlrrrr}
+\toprule
+Size & Method & Factor (ms) & $e_F$ & $e_F / e_F^{\mathrm{opt}}$ & SSIM \\
+\midrule
+128  & Full       & 2.68   & 0.0369 & 1.0000 & 0.900 \\
+128  & Truncated  & 4.61   & 0.0369 & 1.0000 & 0.900 \\
+128  & Randomized & 1.20   & 0.0375 & 1.0155 & 0.897 \\
+\midrule
+256  & Full       & 18.25  & 0.0602 & 1.0000 & 0.796 \\
+256  & Truncated  & 17.19  & 0.0602 & 1.0000 & 0.796 \\
+256  & Randomized & 4.07   & 0.0611 & 1.0157 & 0.791 \\
+\midrule
+512  & Full       & 95.40  & 0.0829 & 1.0000 & 0.700 \\
+512  & Truncated  & 25.82  & 0.0829 & 1.0000 & 0.700 \\
+512  & Randomized & 5.70   & 0.0845 & 1.0188 & 0.690 \\
+\midrule
+1024 & Full       & 552.10 & 0.0699 & 1.0000 & 0.775 \\
+1024 & Truncated  & 80.47  & 0.0699 & 1.0000 & 0.775 \\
+1024 & Randomized & 15.92  & 0.0714 & 1.0205 & 0.770 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\textwidth]{fig_m5_scaling.png}
+    \caption{Factorization, reconstruction, and total median runtimes versus image side $N$ at $k=30$ (log-log scale).}
+    \label{fig:m5_scaling}
+\end{figure}
+
+\paragraph{Discussion.} Table~\ref{tab:m5_scaling} and Figure~\ref{fig:m5_scaling} show three main trends:
+\begin{itemize}
+    \item \textbf{Large speedups on big images:} At $1024\times 1024$ ($k=30$), Randomized SVD ($p=10, q=1$) is $34.68\times$ faster than Full SVD and $5.05\times$ faster than Truncated SVD (with similar speedups of $34.31\times$ on \emph{Brick} and $33.66\times$ on \emph{Checkerboard}). In exchange, the relative Frobenius error increases by only $2.05\%$ and SSIM stays virtually identical.
+    \item \textbf{Small grids and rank $k$:} At $128\times 128$ ($k=30$), Truncated SVD is slower than Full SVD because its iterative setup costs more than computing all singular values when $k$ is already a large fraction of $N$ ($30/128 \approx 23\%$). Also, at fixed $N=512$, Full SVD takes the same time for any $k$ (and can be computed once and reused for several ranks, as in M2), whereas Truncated and Randomized SVD slow down as $k$ increases from $10$ to $60$.
+    \item \textbf{Reconstruction and memory:} Reconstruction takes at most $2.13\text{ ms}$ at $1024\times 1024$, so factorization dominates total runtime. At $N=512, k=30$ ($2048.0\text{ KiB}$ input), the saved factors occupy $240.2\text{ KiB}$ for all methods, while Randomized SVD uses two temporary matrices ($Q$ and $B$) of $160.0\text{ KiB}$ each.
+\end{itemize}
+
+\subsection{Parameter sensitivity and difficult spectral case}
+To test how sensitive Randomized SVD is to its parameters, we varied oversampling $p \in \{0, 10, 20\}$ and power iterations $q \in \{0, 1, 2\}$ across three random seeds ($42, 43, 44$) at $N=256, k=20$. Alongside \emph{Camera} and \emph{Brick}, we created a synthetic \emph{Uniform noise} image ($256\times 256$ independent random pixels in $[0,1]$, seed $2026$) as a difficult case where singular values barely decay.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Randomized SVD sensitivity ($k=20, N=256$): mean $\pm$ SD of $e_F / e_F^{\mathrm{opt}}$ over 3 random seeds.}
+\label{tab:m5_sensitivity}
+\begin{tabular}{lccc}
+\toprule
+Image & $(p=0, q=0)$ & $(p=10, q=1)$ & $(p=20, q=2)$ \\
+\midrule
+Camera        & $1.63596 \pm 0.02349$ & $1.00947 \pm 0.00096$ & $1.00006 \pm 0.00001$ \\
+Brick         & $1.56079 \pm 0.03376$ & $1.00929 \pm 0.00203$ & $1.00002 \pm 0.00001$ \\
+Uniform noise & $1.09212 \pm 0.01003$ & $1.02289 \pm 0.00131$ & $1.00719 \pm 0.00021$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.80\textwidth]{fig_m5_sensitivity.png}
+    \caption{Effect of $(p, q)$ on relative Frobenius error ratio (left) and median factorization time (right) at $N=256, k=20$.}
+    \label{fig:m5_sensitivity}
+\end{figure}
+
+Without power iterations ($p=0, q=0$), small singular values interfere with the random projection, increasing the Frobenius error by $63.6\%$ on \emph{Camera} and $56.1\%$ on \emph{Brick} (Table~\ref{tab:m5_sensitivity}, Figure~\ref{fig:m5_sensitivity}). Adding moderate oversampling and one power step ($p=10, q=1$) brings the error within $1\%$ of the optimal Full SVD at almost no extra runtime, while $(p=20, q=2)$ matches the optimum within $0.01\%$. On \emph{Uniform noise}, the ratio $e_F / e_F^{\mathrm{opt}} = 1.092$ looks small only because random noise has no low-rank structure, so even the best possible rank-$20$ error $e_F^{\mathrm{opt}}$ is already very large.
+
+% =====================================================================
+% SECTION 6: M6 - SPECTRAL DECAY AND VISUAL ARTIFACTS
+% =====================================================================
+\section{M6 --- Spectral decay and visual artifacts}
+
+\subsection{Singular-value decay, numerical rank, and retained energy}
+To compare images of different sizes on the same scale, we plot the normalized singular values $\sigma_i/\sigma_1$ versus the relative index $i/r$, together with the cumulative retained energy:
+\[
+    E(k) = \frac{\sum_{i=1}^{k} \sigma_i^2}{\sum_{i=1}^{r} \sigma_i^2} = 1 - e_F(k)^2.
+\]
+We also compute the numerical rank—the number of singular values above the floating-point threshold $\tau = \max(m,n)\varepsilon_{\mathrm{mach}}\sigma_1$~\cite{golub2013}—and check whether the rank $k$ needed to reach $90\%, 95\%, 99\%$, and $99.9\%$ of total energy stays below the raw-byte break-even limit $k_{\max}^{\mathrm{uint8}}$ found in M3.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Numerical rank, raw-byte break-even $k_{\max}^{\mathrm{uint8}}$, and minimum $k$ for energy thresholds (storage-saving feasibility in parentheses).}
+\label{tab:m6_energy}
+\begin{tabular}{lcccccc}
+\toprule
+Image & Num.\ rank / $r$ & $k_{\max}^{\mathrm{uint8}}$ & $E \ge 90\%$ & $E \ge 95\%$ & $E \ge 99\%$ & $E \ge 99.9\%$ \\
+\midrule
+Camera ($512^2$)        & 512 / 512 & 31  & 2 (Yes)   & 3 (Yes)   & 21 (Yes)  & 128 (No) \\
+Brick ($512^2$)         & 512 / 512 & 31  & 1 (Yes)   & 1 (Yes)   & 17 (Yes)  & 50 (No)  \\
+Checkerboard ($200^2$)  & 3 / 200   & 12  & 2 (Yes)   & 2 (Yes)   & 2 (Yes)   & 2 (Yes)  \\
+Uniform noise ($256^2$) & 256 / 256 & 15  & 61 (No)   & 100 (No)  & 164 (No)  & 212 (No) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.80\textwidth]{fig_m6_spectra.png}
+    \caption{Left: normalized singular values $\sigma_i/\sigma_1$. Center: cumulative energy $E(k)$. Right: optimal error $e_F(k)$ vs.\ $k/r$.}
+    \label{fig:m6_spectra}
+\end{figure}
+
+\paragraph{Discussion.} Table~\ref{tab:m6_energy} and Figure~\ref{fig:m6_spectra} show how image structure shapes the singular spectrum:
+\begin{itemize}
+    \item \textbf{Checkerboard:} Because its rows and columns repeat only two patterns, its numerical rank is $3$ (the tiny third singular value comes from edge antialiasing). Just $k=2$ triplets capture $99.9\%$ of total energy, well within the raw-byte limit ($k \le 12$).
+    \item \textbf{Brick vs.\ Camera:} Contrary to our initial guess in M1, \emph{Brick} reaches $95\%$ energy at $k=1$ (versus $k=3$ for \emph{Camera}) and $99\%$ at $k=17$ (versus $k=21$). Because \emph{Brick} has a fairly uniform gray background and we do not subtract the mean before the SVD, the very first component $\sigma_1 u_1 v_1^T$ captures the average brightness and already accounts for over $95\%$ of the energy, even though fine mortar lines are still missing.
+    \item \textbf{Uniform noise:} Random pixels have no shared structure, spreading energy across all directions and requiring $k=164$ modes to reach $99\%$ energy—more than ten times above the raw-byte break-even limit ($k_{\max}^{\mathrm{uint8}} = 15$).
+\end{itemize}
+
+\subsection{Global norms versus local reconstruction artifacts}
+\paragraph{Local quality analysis.} Global metrics such as $e_F$ and PSNR average errors over the entire image, which can hide strong local defects. To detect them, we split each reconstructed image into non-overlapping $32\times 32$ blocks (patches) and find the patch with the highest local root-mean-square error (RMSE)~\cite{wang2004}. We compare two cases: (1) an equal raw-byte compression budget $CR \ge 2$ ($k=15$ for \emph{Camera} and \emph{Brick}, $k=6$ for \emph{Checkerboard}), and (2) a high-energy target $E(k) \ge 99.9\%$, which guarantees $e_F(k) \le 3.16\%$.
+
+\begin{table}[!htbp]
+\centering
+\footnotesize
+\caption{Global versus worst $32\times 32$ patch RMSE under equal compression budget ($CR \ge 2$) and high retained energy ($E \ge 99.9\%$).}
+\label{tab:m6_local}
+\begin{tabular}{llrrrrr}
+\toprule
+Regime & Image & $k$ & $CR_{\mathrm{uint8}}$ & PSNR (dB) & Global RMSE & Worst / Global \\
+\midrule
+\multirow{3}{*}{$CR \ge 2$} 
+ & Camera       & 15 & 2.13 & 23.52 & 0.0667 & 2.85 \\
+ & Brick        & 15 & 2.13 & 26.33 & 0.0482 & 1.74 \\
+ & Checkerboard & 6  & 2.08 & 292.39 & $2.40\times 10^{-15}$ & --- \\
+\midrule
+\multirow{2}{*}{$E \ge 99.9\%$} 
+ & Camera       & 128 & 0.25 & 34.70 & 0.0184 & 2.41 \\
+ & Brick        & 50  & 0.64 & 37.04 & 0.0141 & 1.47 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.80\textwidth]{fig_m6_local_energy.png}
+    \caption{Local artifact diagnostic at $E \ge 99.9\%$: original image, rank-$k$ reconstruction, error map, and zoomed $32\times 32$ worst patch.}
+    \label{fig:m6_local_energy}
+\end{figure}
+
+\paragraph{Discussion.} Table~\ref{tab:m6_local} and Figure~\ref{fig:m6_local_energy} reveal two practical limits of SVD image compression:
+\begin{enumerate}
+    \item \textbf{Errors concentrate on sharp edges:} Even at $99.9\%$ retained energy ($\text{PSNR} = 34.70\text{ dB}$), the worst $32\times 32$ patch in \emph{Camera} (along the high-contrast shoulder and tripod edge) has an RMSE $2.41\times$ higher than the global mean ($2.85\times$ under $CR \ge 2$). Global norms dilute these local edge errors over large smooth areas like the sky and grass.
+    \item \textbf{Horizontal and vertical lines and storage trade-off:} Each rank-one term $\sigma_i u_i v_i^T$ combines one vertical vector $u_i$ and one horizontal vector $v_i^T$, so the SVD naturally aligns with image rows and columns. This creates visible horizontal and vertical lines around mortar joints in \emph{Brick} as well as ringing artifacts along diagonal edges such as \emph{Camera}'s tripod. Moreover, reaching $99.9\%$ energy lowers $CR$ to $0.25$ (\emph{Camera}) and $0.64$ (\emph{Brick}), showing that uncompressed \texttt{float64} SVD cannot achieve high visual quality and raw-byte savings at the same time.
+\end{enumerate}
+
+% =====================================================================
+% SECTION 7: CONCLUSIONS AND REPRODUCIBILITY
+% =====================================================================
+\section{Conclusions}
+
+\begin{itemize}
+    \item \textbf{Answer to the research question:} Structured images can retain over $99\%$ of their matrix energy using less than $5\%$ of the singular triplets, yet global error norms ($e_F, e_2$, PSNR) only partly reflect visual quality. Because uncentered energy is heavily weighted by average brightness and global norms average over the whole image, low global errors can still hide local blurring and ringing along diagonal edges.
+    \item \textbf{Storage versus visual quality:} Truncated SVD is optimal in the Frobenius and spectral norms (Eckart--Young--Mirsky theorem), but storing \texttt{float64} factors ($8\text{ B}$) instead of \texttt{uint8} pixels ($1\text{ B}$) restricts byte savings to $k < mn/[8(m+n+1)]$. Within this limit, only very low-rank patterns (\emph{Checkerboard}) achieve high visual quality; natural images (\emph{Camera}, \emph{Brick}) require factor quantization (such as \texttt{float32} or \texttt{uint8}) and entropy coding to save space without visible loss.
+    \item \textbf{Algorithmic choice:} For large images ($N \ge 512$) and moderate ranks ($k \ll N$), Randomized SVD ($p=10, q=1$) is over $33\times$ faster than Full SVD while staying within $1$--$2\%$ of the optimal Frobenius error. For small images or when several ranks are needed at once, a single Full SVD remains competitive.
+\end{itemize}
+
+\paragraph{Limitations and future work.} This study compares raw matrices in memory rather than compressed image files (such as JPEG or JPEG2000), uses single-thread CPU timings, and relies on objective metrics (SSIM and patch RMSE) rather than human observer tests. Natural extensions include quantizing the SVD factors to lower precision, applying SVD on small image blocks (similar to JPEG) to avoid global streaking, and extending the method to RGB images via YCbCr channels or tensor decompositions.
+
+\paragraph{Reproducibility note.} All experiments were run in Python 3.11.15 (NumPy 2.4.2, SciPy 1.17.1, scikit-image 0.26.0, Matplotlib 3.10.8) on Linux using a single BLAS thread (\texttt{threadpoolctl}) and fixed random seeds ($42$--$44$, $2026$).
+
+% =====================================================================
+% BIBLIOGRAPHY
+% =====================================================================
+\begin{thebibliography}{7}
+\bibitem{trefethen1997}
+L.~N. Trefethen and D.~Bau III, \emph{Numerical Linear Algebra}, SIAM, 1997, Lectures 4--5 and 31.
+
+\bibitem{golub2013}
+G.~H. Golub and C.~F. Van Loan, \emph{Matrix Computations}, 4th ed., Johns Hopkins University Press, 2013, Chapter 8.
+
+\bibitem{martinsson2020}
+P.-G. Martinsson and J.~A. Tropp, ``Randomized numerical linear algebra: Foundations and algorithms,'' \emph{Acta Numerica}, 29:403--572, 2020.
+
+\bibitem{halko2011}
+N.~Halko, P.-G. Martinsson, and J.~A. Tropp, ``Finding structure with randomness: Probabilistic algorithms for constructing approximate matrix decompositions,'' \emph{SIAM Review}, 53(2):217--288, 2011.
+
+\bibitem{wang2004}
+Z.~Wang, A.~C. Bovik, H.~R. Sheikh, and E.~P. Simoncelli, ``Image quality assessment: From error visibility to structural similarity,'' \emph{IEEE Transactions on Image Processing}, 13(4):600--612, 2004.
+
+\bibitem{scipy_svds}
+SciPy Documentation, \texttt{scipy.sparse.linalg.svds}, \url{https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.linalg.svds.html}.
+
+\bibitem{skimage_data}
+scikit-image Documentation, \texttt{skimage.data}, \url{https://scikit-image.org/docs/stable/api/skimage.data.html}.
+\end{thebibliography}
+
+\end{document}
